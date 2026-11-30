@@ -7,7 +7,8 @@ Kapsam: tüm kaynak dosyalar okundu (`src-tauri/src/*.rs`, `ui/*`, `scripts/test
 - `node scripts/test_ui.mjs`: geçti.
 - `cargo clippy --all-targets`: uyarı yok.
 - Arayüz: Chrome DevTools ile 412×620 ölçüm ve ekran görüntüsü (ana ekran, istek, bayat kilit, bağlantı yok, ayarlar, güncelleme, bildirim penceresi; açık ve koyu tema).
-- Windows derleme (`cargo check --target x86_64-pc-windows-msvc`): macOS ana makinesinde `ring` C derlemesi MSVC başlıklarını bulamadığı için ŞU AN GEÇMİYOR (yeni güncelleyici bağımlılığı). Gerçek doğrulama: GitHub Actions `windows-latest` (`release.yml`). Bu adım henüz çalıştırılmadı.
+- Windows derleme (`cargo check --target x86_64-pc-windows-msvc`, llvm-rc PATH'te): geçti. Güncelleyici `native-tls` (schannel) ile derleniyor; `ring` Windows grafiğinde yok. Gerçek çalışma zamanı ve CI henüz çalıştırılmadı.
+- `impeccable detect` (ui/*): 0 bulgu. Kontrast, renkli gölge ve küçük metin bulguları düzeltildi.
 
 ## Düzeltilenler
 | Kod | Sorun | Çözüm | Test |
@@ -36,7 +37,8 @@ Kapsam: tüm kaynak dosyalar okundu (`src-tauri/src/*.rs`, `ui/*`, `scripts/test
 4. **Herkese açık depo kararı:** Güncelleme adresi özel depoya işaret ederse kurulu uygulamalar indiremez.
 5. **Windows çalışma zamanı:** Kayıt defteri, pencere sayımı ve gerçek Excel ile el testi yapılmadı.
 6. **Windows derleme doğrulaması:** Yukarıda; CI ile doğrulanmalı.
-7. **Test kapsamı:** Arayüz testi sahte DOM kullanır; Tauri IPC ve gerçek Excel test edilmez.
+7. **Oturum kapatma:** Windows logoff ve görev sonlandırma durumunda kilit bırakılmaz; 22 sn sonra bayat olur ve diğer kullanıcı sıfırlayabilir. Doğrulanmadı.
+8. **Test kapsamı:** Arayüz testi sahte DOM kullanır; Tauri IPC ve gerçek Excel test edilmez.
 8. **`dist/LOG-Assistant.exe`:** Eski sürüm. Yeni paket için Windows'ta `npm run build` veya CI.
 
 ## Tahmini emek (kaynak değil, tahmin)
