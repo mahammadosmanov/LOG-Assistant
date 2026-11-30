@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LOG Assistant</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell" id="appShell">
+    <!-- Top Drag & Control Header -->
+    <header class="topbar" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <div class="brand-mark" id="brandDot">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="3" width="16" height="18" rx="3"></rect>
+            <line x1="4" y1="9" x2="20" y2="9"></line>
+            <line x1="10" y1="9" x2="10" y2="21"></line>
+          </svg>
+        </div>
+        <div class="brand-text" data-tauri-drag-region>
+          <div class="brand-title-row">
+            <span class="brand-title">LOG Assistant</span>
+            <span class="demo-pill hidden" id="demoBadge">DEMO</span>
+          </div>
+          <span class="file-chip" id="headerFileChip" title="Takip edilen dosya">Kurulum bekleniyor</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="pinBtn" type="button" title="Pencereyi sabitle / serbest bırak">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 17v5"></path>
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+          </svg>
+        </button>
+        <button class="icon-btn" id="soundBtn" type="button" title="Bildirim sesini aç/kapat">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" title="Tema değiştir">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path><path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path><path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+        </button>
+        <button class="icon-btn" id="settingsBtn" type="button" title="Ayarlar">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+        <button class="icon-btn" id="closeBtn" type="button" title="Sistem tepsisine küçült">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Dashboard View -->
+    <main class="content" id="dashboardView">
+      <div id="bannerSlot"></div>
+
+      <!-- Hero Status Card -->
+      <section class="hero-card" id="heroCard"></section>
+
+      <!-- Live Participants -->
+      <section class="section-block">
+        <div class="section-label">
+          <span>Canlı Durum</span>
+          <span class="sync-pill" id="syncHealthPill">Hazır</span>
+        </div>
+        <div class="peer-grid" id="peerGrid"></div>
+      </section>
+
+      <!-- Collapsible Activity Feed -->
+      <section class="section-block">
+        <button class="accordion-head" id="activityToggle" type="button" aria-expanded="false">
+          <span>Son Hareketler</span>
+          <span class="accordion-meta" id="activityCount">0 kayıt</span>
+        </button>
+        <div class="activity-list hidden" id="activityList"></div>
+      </section>
+    </main>
+
+    <!-- Setup / Settings View -->
+    <main class="content hidden" id="settingsView">
+      <div class="settings-header">
+        <div>
+          <h2 id="settingsTitle">Ayarlar</h2>
+          <p class="muted" id="settingsSub">Ortak Excel dosyanızı ve çalışma tercihlerinizi yönetin.</p>
+        </div>
+        <button class="btn btn-ghost btn-sm hidden" id="backToDashBtn" type="button">Geri</button>
+      </div>
+
+      <form id="settingsForm" class="settings-form">
+        <label class="field">
+          <span class="field-label">Adınız</span>
+          <input type="text" id="inputName" class="input" placeholder="Örn: Emre" maxlength="40" required />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Takip Edilecek Excel Dosyası</span>
+          <div class="input-row">
+            <input type="text" id="inputExcelPath" class="input" placeholder="Ortak klasördeki .xlsx dosyasını seçin..." required />
+            <button type="button" class="btn btn-secondary btn-sm" id="browseExcelBtn">Gözat</button>
+          </div>
+          <span class="field-hint" id="syncDirPreview">Koordinasyon verileri Excel ile aynı klasörde gizli .log-assistant içinde tutulur.</span>
+        </label>
+
+        <details class="advanced-box">
+          <summary>Gelişmiş klasör seçeneği (isteğe bağlı)</summary>
+          <label class="field mt-8">
+            <span class="field-label">Özel koordinasyon klasörü</span>
+            <div class="input-row">
+              <input type="text" id="inputCustomSyncDir" class="input" placeholder="Boş bırakılırsa Excel klasörü kullanılır" />
+              <button type="button" class="btn btn-secondary btn-sm" id="browseSyncDirBtn">Seç</button>
+            </div>
+          </label>
+        </details>
+
+        <div class="toggle-group">
+          <label class="toggle-row">
+            <span>
+              <strong>Otomatik Excel algılama</strong>
+              <small>Dosya açılıp kapatıldığında LOG durumunu otomatik günceller</small>
+            </span>
+            <input type="checkbox" id="chkAutoDetect" />
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>LOG'a girerken Excel'i otomatik aç</strong>
+              <small>Tek tıkla kilidi alıp Excel dosyasını başlatır</small>
+            </span>
+            <input type="checkbox" id="chkAutoOpen" />
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Sağ alt köşe açılır bildirim penceresi</strong>
+              <small>İstek geldiğinde ve LOG boşaldığında aksiyonlu kart gösterir</small>
+            </span>
+            <input type="checkbox" id="chkToast" />
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Bildirim sesleri</strong>
+              <small>İstek ve sıra bildirimlerinde yumuşak uyarı sesi çalar</small>
+            </span>
+            <input type="checkbox" id="chkSound" />
+          </label>
+
+          <label class="toggle-row" id="autostartRow">
+            <span>
+              <strong>Windows açılışında başlat</strong>
+              <small>Oturum açıldığında sistem tepsisinde hazır bekler</small>
+            </span>
+            <input type="checkbox" id="chkAutostart" />
+          </label>
+        </div>
+
+        <div class="settings-actions">
+          <button type="submit" class="btn btn-primary btn-block" id="saveSettingsBtn">Kaydet ve Bağlan</button>
+        </div>
+      </form>
+
+      <!-- Test & Simulation Lab -->
+      <section class="sim-box">
+        <div class="sim-head">
+          <div>
+            <strong>Önizleme ve Bildirim Testi</strong>
+            <p class="muted">Tek bilgisayarda bildirim ve sıra akışını hemen test edin.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="testToastBtn">Bildirim Testi</button>
+        </div>
+        <div class="sim-controls">
+          <label class="toggle-row compact">
+            <span><strong>Simülasyon Modu (Demo Arkadaş: Zeynep)</strong></span>
+            <input type="checkbox" id="chkSimMode" />
+          </label>
+          <div class="sim-btn-grid hidden" id="simActionGrid">
+            <button type="button" class="btn btn-secondary btn-xs" data-sim="peer_enter">Zeynep LOG'a Girsin</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-sim="peer_request">Zeynep İstek Göndersin</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-sim="peer_eta5">Zeynep +5 dk Desin</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-sim="peer_leave">Zeynep Çıksın</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Feedback Toast Bar inside Main Window -->
+    <div class="inline-feedback hidden" id="inlineFeedback"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LOG Assistant Bildirim</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="toast-body">
+  <div class="toast-card" id="toastCard">
+    <div class="toast-top">
+      <div class="toast-brand">
+        <span class="toast-dot" id="toastDot"></span>
+        <span>LOG Assistant</span>
+        <span class="toast-time">Şimdi</span>
+      </div>
+      <button class="toast-close" id="toastCloseBtn" title="Kapat">×</button>
+    </div>
+
+    <div class="toast-content">
+      <div class="toast-title" id="toastTitle">LOG'a giriş isteği</div>
+      <div class="toast-desc" id="toastDesc">İş arkadaşınız LOG'a girmek istiyor.</div>
+      <div class="toast-note hidden" id="toastNote"></div>
+    </div>
+
+    <div class="toast-actions" id="toastActions"></div>
+    <div class="toast-progress hidden" id="toastProgress"><div class="toast-progress-bar" id="toastProgressBar"></div></div>
+  </div>
+
+  <script src="toast.js"></script>
+</body>
+</html>

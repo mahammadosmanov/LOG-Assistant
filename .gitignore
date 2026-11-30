@@ -1,0 +1,15 @@
+# Rust / Tauri build output (large, regenerated)
+src-tauri/target/
+
+# Release binaries are distributed via GitHub Releases, not the repo
+dist/
+
+# Dependencies
+node_modules/
+
+# macOS / editor noise
+.DS_Store
+
+# Signing keys must never be committed
+*.key
+*.pem
