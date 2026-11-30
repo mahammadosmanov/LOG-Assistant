@@ -1,69 +1,68 @@
 # LOG Assistant
 
-Ortak bir ağ klasöründeki tek bir Excel dosyasını (`LOG.xlsx` vb.) iki kişinin çakışmadan, sırayla kullanması için geliştirilmiş Windows sistem tepsisi uygulaması.
+A Windows system-tray app that lets two people take turns in one shared Excel file (`LOG.xlsx` or similar) on a network folder without conflicts.
 
-- **Excel dosyasına dokunmaz.** Yalnızca Excel'in kilit dosyasını (`~$`) ve kendi koordinasyon verilerini okur.
-- **Sunucu, veritabanı veya abonelik gerektirmez.** Koordinasyon verileri Excel ile aynı klasördeki gizli `.log-assistant` klasöründe tutulur.
-- **Güncellemeler imzalıdır.** Uygulama yalnızca dijital imzası doğrulanan sürümleri kurar.
+- **Never modifies the Excel file.** It only reads Excel's lock file (`~$`) and keeps its own coordination data.
+- **No server, database or subscription.** Coordination data lives in a hidden `.log-assistant` folder next to the Excel file.
+- **Updates are signed.** The app installs only versions whose signature matches its embedded public key.
 
-## Özellikler
+## Features
 
-- **Excel kilidi algılama:** Excel açılınca durum otomatik olarak "LOG'da" olur; kapanınca kilit bırakılır. Kayıt sırasındaki kısa kilit dalgalanmaları 2,8 sn süzülür.
-- **Atomik kilit:** Kilit dosyası tam kayıt olarak yayımlanır; aynı anda iki kişi giremez.
-- **Sıra devri:** Biri çıktığında sıra bekleyene 45 sn ayrılır.
-- **Saat kayması toleransı:** Bir bilgisayarın saati diğerinden farklı olsa da canlı bir kullanıcı "çevrimdışı" veya kilit "bayat" görünmez. Bayatlık, kalp atışının yerel saatte değişmemesiyle ölçülür.
-- **Ghost lock uyarısı:** Uygulama kapalıyken biri Excel'i açtıysa `~$` dosyasındaki kullanıcı adı gösterilir.
-- **Güncelleme:** Başlangıçta ve 6 saatte bir denetlenir. Yeni sürüm bulununca bildirilir; kurulum yalnızca siz onayladığınızda başlar ve LOG içindeyken yapılmaz.
-- **Simülasyon modu:** Tek bilgisayarda iki kişilik senaryoları test etmek için Ayarlar > Önizleme bölümü.
+- **Excel lock detection:** Opening Excel sets your status to "in LOG"; closing it releases the lock. Brief lock flicker during saves is filtered (2.8 s debounce).
+- **Atomic lock:** The lock file is published as a complete record, so two people cannot enter at the same time.
+- **Priority handoff:** When someone leaves, a waiting person gets 45 s priority.
+- **Clock-skew tolerance:** A live user is never shown as offline and a lock is never treated as stale because two PCs' clocks differ. Staleness is measured by whether the other side's heartbeat value keeps changing, on your own clock.
+- **Ghost-lock warning:** If someone opened Excel while the app was not running, the owner name from `~$` is shown.
+- **Updates:** Checked at startup and every 6 hours. When a new version is found you are notified; installation starts only when you confirm, and never while you are inside LOG.
+- **Simulation mode:** Test two-person scenarios on one PC (Settings > Preview section).
 
-## Geliştirme
+## Development
 
-Gereksinimler: Node.js 22+, Rust (MSVC toolchain), Windows için WebView2.
+Requirements: Node.js 22+, Rust (MSVC toolchain), WebView2 on Windows.
 
 ```bash
 npm install
-npm test          # Rust testleri + arayüz testi
-npm run dev       # geliştirme çalıştırma
+npm test          # Rust tests + UI test
+npm run dev       # run in development
 ```
 
-Windows'ta kurulum paketi:
+Windows installer:
 
 ```bash
-npm run build     # src-tauri/target/release/bundle/ altında NSIS ve MSI üretir
+npm run build     # produces NSIS and MSI bundles under src-tauri/target/release/bundle/
 ```
 
-Güncelleme imzalı paket ürettiği için `npm run build` öncesinde özel anahtar gerekir:
+Because the build produces signed update artifacts, a private signing key is required:
 
 ```powershell
 $env:TAURI_SIGNING_PRIVATE_KEY_PATH = "$HOME\.tauri\log-assistant.key"
 ```
 
-## Güncelleme nasıl çalışır
+## How updates work
 
-1. Uygulama `https://github.com/mahammadosmanov/LOG-Assistant/releases/latest/download/latest.json` adresine bakar.
-2. Daha yeni bir sürüm varsa Ayarlar'da ve ana ekranda bildirilir, sürüm notları gösterilir.
-3. Kurulum yalnızca iki kez tıklayarak başlar. Paket, `src-tauri/tauri.conf.json` içindeki `plugins.updater.pubkey` ile imzası doğrulanmadan kurulmaz; imzasız veya değiştirilmiş paketler reddedilir.
-4. Kurulum sonrası uygulama yeniden başlar.
+1. The app checks `https://github.com/mahammadosmanov/LOG-Assistant/releases/latest/download/latest.json`.
+2. If a newer version exists, it is announced on the main screen and in Settings, with release notes.
+3. Installation starts only after two clicks. The package signature is verified against `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; unsigned or modified packages are rejected.
+4. The app restarts after installation.
 
-Güncelleme yalnızca NSIS kurulum paketiyle yapılabilir. Kurulu olmayan (taşınabilir) çalıştırılabilir dosyalar kendini güncelleyemez.
+Updates work only with the NSIS installer. A portable, non-installed executable cannot update itself.
 
-## Sürüm yayınlama
+## Releasing
 
-1. `package.json`, `src-tauri/Cargo.toml` ve `src-tauri/tauri.conf.json` içindeki sürüm numarasını aynı yapın.
-2. Değişiklikleri ana dala gönderin ve `vX.Y.Z` etiketi ekleyin.
-3. GitHub Actions `Release` iş akışı paketi imzalar ve **taslak** sürüm oluşturur.
-4. Taslağı kontrol edip **Publish** yapın. Uygulamalar yalnızca yayımlanmış en son sürümü görür.
+1. Set the same version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
+2. Push the changes to `main` and create a `vX.Y.Z` tag.
+3. The `Release` GitHub Actions workflow runs tests, signs the build and creates a **draft** release.
+4. Review the draft and click **Publish**. Installed apps only see the latest published release.
 
-Gerekli GitHub gizli anahtarı (bir kez, sizin tarafınızdan):
+One-time secret setup (by a maintainer):
 
 ```bash
 gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/log-assistant.key
 ```
 
-Özel anahtarı kaybederseniz mevcut kurulumlar yeni sürümü kabul etmez. Anahtarı depoya koymayın; `.gitignore` `*.key` dosyalarını dışlar.
+If the private key is lost, existing installations can no longer accept new updates. Never commit the key; `.gitignore` excludes `*.key` files.
 
-## Bilinen sınırlar
+## Known limits
 
-- Güncelleme adresi özel depoya işaret ediyorsa kurulu uygulamalar anonim olarak indiremez. Depo herkese açık olmalı veya güncellemeler ayrı bir herkese açık depoda yayımlanmalıdır.
-- Windows dışında derleme ve çalıştırma test edilmedi; kayıt defteri ve pencere denetimi yalnızca Windows'ta çalışır.
-- Kilit ve kalp atışı mantığı paylaşımlı ağ sürücüsüne bağlıdır. Ayrıntılar ve kalan riskler için [AUDIT.md](AUDIT.md) dosyasına bakın.
+- Windows-only behaviour (registry autostart, Excel window detection) has been compile-checked but not run on Windows.
+- Lock and heartbeat logic relies on a shared network folder. Open risks are listed in [AUDIT.md](AUDIT.md).

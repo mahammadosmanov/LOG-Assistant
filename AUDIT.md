@@ -1,50 +1,50 @@
-# LOG Assistant — Denetim ve Durum Raporu (2026-11-30)
+# LOG Assistant — Audit and Status Report (2026-11-30)
 
-Kapsam: tüm kaynak dosyalar okundu (`src-tauri/src/*.rs`, `ui/*`, `scripts/test_ui.mjs`, `.github/workflows/release.yml`).
+Scope: all source files were read (`src-tauri/src/*.rs`, `ui/*`, `scripts/test_ui.mjs`, `.github/workflows/release.yml`).
 
-## Doğrulama (bu sürüm)
-- `cargo test`: 26/26 geçti.
-- `node scripts/test_ui.mjs`: geçti.
-- `cargo clippy --all-targets`: uyarı yok.
-- Arayüz: Chrome DevTools ile 412×620 ölçüm ve ekran görüntüsü (ana ekran, istek, bayat kilit, bağlantı yok, ayarlar, güncelleme, bildirim penceresi; açık ve koyu tema).
-- Windows derleme (`cargo check --target x86_64-pc-windows-msvc`, llvm-rc PATH'te): geçti. Güncelleyici `native-tls` (schannel) ile derleniyor; `ring` Windows grafiğinde yok. Gerçek çalışma zamanı ve CI henüz çalıştırılmadı.
-- `impeccable detect` (ui/*): 0 bulgu. Kontrast, renkli gölge ve küçük metin bulguları düzeltildi.
+## Verification (this revision)
+- `cargo test`: 26/26 passed.
+- `node scripts/test_ui.mjs`: passed.
+- `cargo clippy --all-targets`: no warnings.
+- UI: measured and screenshot in headless Chrome at 412×620 (main, request, stale, disconnected, settings, update, notification window; light and dark).
+- `impeccable detect` on `ui/*`: 0 findings.
+- Windows compile (`cargo check --target x86_64-pc-windows-msvc`, llvm-rc on PATH): passed. The updater uses `native-tls` (schannel), so `ring` is not in the Windows graph.
+- Not yet run: Windows runtime, the release workflow in CI.
 
-## Düzeltilenler
-| Kod | Sorun | Çözüm | Test |
+## Fixed
+| ID | Problem | Fix | Test |
 |---|---|---|---|
-| A | Saat kayması: canlı kullanıcı "çevrimdışı" veya kilit "bayat" görünebiliyordu; yanlış zorla sıfırlama iki kişinin aynı Excel'de olmasına yol açabiliyordu | Bayatlık, kalp atışı değerinin yerel saatte değişmemesiyle ölçülüyor (`observe`, `sync_engine.rs`) | `skewed_clock_holder_is_not_reported_stale_while_alive`, `stale_lock_is_detected_by_unchanged_heartbeat_not_clock_difference` |
-| B | Kilit dosyası boş oluşturulup sonra yazılıyordu; çökmede kilit kalıcı olarak kilitleniyordu | Tam kayıt geçici dosyaya yazılıp `hard_link` ile yayımlanıyor; hard link desteklenmeyen paylaşımlarda eski yöntem yedek | mevcut `atomic_lock_prevents_concurrent_entry` |
-| B2 | Bozuk kilit dosyası hiçbir zaman temizlenmiyordu | İçeriği 22 sn değişmeyen bozuk kilit "bayat" sayılır ve sıfırlanabilir | `corrupt_lock_file_is_removed_only_after_it_stays_unchanged` |
-| C | Sahiplik kontrolü ile yazma arasında kilit devralınabiliyordu | Kalp atışı yazılmadan önce sahiplik yeniden okunuyor | dolaylı |
-| D | Excel sahibi eşleşmesi alt dize ile yapılıyordu ("Su" herkesle eşleşirdi) | Tam kelime eşleşmesi (`name_matches`) | `name_match_uses_whole_words` |
-| E | Pencere başlığı "log" + "excel" alt dizesiyle eşleşiyordu ("Blog", "Catalog") | Dosya adı tam eşleşmesi (`window_title_matches_workbook`) | `excel_window_title_must_match_workbook_name` |
-| F | Excel/dosya sistemi yoklaması motor kilidi altında yapılıyordu; yavaş paylaşım tüm komutları dondururdu | Yoklama kilitten önce yapılıyor (`tick_with_probe`) | mevcut testler |
-| G | Uygulama çıkışında (Cmd+Q, oturum kapatma) kilit bırakılmıyordu | `RunEvent::Exit` içinde `shutdown_cleanup` | `shutdown_removes_presence_so_peer_sees_no_colleague` |
-| H | Etkinlik günlüğü tüm dosyayı yeniden yazıyordu; eşzamanlı yazımda kayıp olabilirdi | Yalnızca ekleme; 500 satırı geçince son 200'e kırpma | `activity_log_stays_bounded_and_newest_first` |
-| I | Ayar dosyası bozuksa sessizce sıfırlanıyordu | `config.json.corrupt.bak` yedeği | `corrupt_config_is_backed_up_before_reset` |
-| K | Clippy uyarıları (2) | Düzeltildi | clippy temiz |
-| L | Sürüm sabit kodluydu | `CARGO_PKG_VERSION` | — |
-| M | Güncelleme yoktu | Tauri güncelleyici (imza zorunlu), başlangıç ve 6 saatte bir denetim, kullanıcı onaylı kurulum, LOG içindeyken kurulum engeli | derleme + elle test gerekli |
-| N | Arayüz: odak göstergesi yoktu, hareket azaltma desteği yoktu, bölüm başlıkları büyük harfli ve kicker gibiydi, buton metni kırılıyordu | Odak halkası, `prefers-reduced-motion`, cümle durumu başlıklar, `nowrap` | UI testi + ekran görüntüsü |
-| O | Güncelleme bildirimi ve ayarlar paneli | Ana ekran bandı, Ayarlar > Uygulama güncellemesi | UI testi + ekran görüntüsü |
-| P | Sürüm yayını elle yapılıyordu | `.github/workflows/release.yml`: yalnızca `v*` etiketi veya elle başlatma; imzalı, taslak sürüm | Henüz çalıştırılmadı |
+| A | Clock skew: a live user could appear offline, or a live lock could look stale, so force-release could take over an active session | Staleness = heartbeat value unchanged for 22 s on the local clock (`observe`) | `skewed_clock_holder_is_not_reported_stale_while_alive`, `stale_lock_is_detected_by_unchanged_heartbeat_not_clock_difference` |
+| B | Lock file was created empty then written; a crash left a permanently locked, unreadable lock | Full record written to a temp file and published with `hard_link`; fallback to exclusive create on shares without hard links | existing `atomic_lock_prevents_concurrent_entry` |
+| B2 | A corrupt lock file was never removed | Unparseable lock is stale once unchanged for 22 s; can be reset | `corrupt_lock_file_is_removed_only_after_it_stays_unchanged` |
+| C | Owner check and heartbeat write were separated; a lock could be re-created after a takeover | Ownership re-read before writing the heartbeat | indirect |
+| D | Owner matching by substring ("Su" matched everyone) | Whole-word matching (`name_matches`) | `name_match_uses_whole_words` |
+| E | Window title matching by substring ("Blog", "Catalog" matched "LOG") | Exact workbook name in the title (`window_title_matches_workbook`) | `excel_window_title_must_match_workbook_name` |
+| F | Excel and file-system probing ran while holding the engine lock; a slow share froze all commands | Probe runs before taking the lock (`tick_with_probe`) | existing tests |
+| G | Leaving via the tray did not clear presence for peers on app exit | `RunEvent::Exit` calls `shutdown_cleanup`; presence file removed | `shutdown_removes_presence_so_peer_sees_no_colleague` (function level) |
+| H | Activity log rewritten whole on every event; concurrent writes could lose events | Append-only; pruned to the newest 200 lines past 500 | `activity_log_stays_bounded_and_newest_first` |
+| I | Unreadable config silently reset | Backed up to `config.json.corrupt.bak` | `corrupt_config_is_backed_up_before_reset` |
+| K | Two clippy warnings | Fixed | clippy clean |
+| L | Hard-coded version string | `CARGO_PKG_VERSION` | — |
+| M | No update mechanism | Tauri updater with embedded public key (signature always verified); checks at startup and every 6 h; install only on explicit two-click confirm; refused while inside LOG | build + manual test needed |
+| N | UI: no focus ring, no reduced-motion support, uppercase section labels, wrapping buttons, low contrast, glow shadows, 11.5 px text | Fixed; detector clean | UI test + screenshots |
+| O | No update notice or settings panel | Main-screen banner and Settings > Application update | UI test + screenshots |
+| P | Manual release process | `.github/workflows/release.yml`: runs on `v*` tags or manually; signed draft release | not yet run |
 
-## Hâlâ açık (bilerek yapılmadı)
-1. **Paylaşımlı ağ I/O'su hâlâ motor kilidi altında:** `enter_log`, `leave_log`, `send_entry_request` gibi komutlar kilidi tutarak kilit dosyası yazar. Kilit dışına taşımak için ayrı bir tasarım gerekir.
-2. **Yapısal yarış penceresi:** Kilit ve kalp atışı hâlâ dosya tabanlı; iki yazar aynı milisaniyede yazarsa son yazan kazanır (C ile daraltıldı, tamamen kapatılmadı).
-3. **Excel ofis adı eşleşmesi:** Excel'deki kullanıcı adı OS adından farklıysa otomatik algılama çalışmaz (`excel_belongs_to_us`). Ayarlarda "Excel adı" alanı eklenebilir.
-4. **Herkese açık depo kararı:** Güncelleme adresi özel depoya işaret ederse kurulu uygulamalar indiremez.
-5. **Windows çalışma zamanı:** Kayıt defteri, pencere sayımı ve gerçek Excel ile el testi yapılmadı.
-6. **Windows derleme doğrulaması:** Yukarıda; CI ile doğrulanmalı.
-7. **Oturum kapatma:** Windows logoff ve görev sonlandırma durumunda kilit bırakılmaz; 22 sn sonra bayat olur ve diğer kullanıcı sıfırlayabilir. Doğrulanmadı.
-8. **Test kapsamı:** Arayüz testi sahte DOM kullanır; Tauri IPC ve gerçek Excel test edilmez.
-8. **`dist/LOG-Assistant.exe`:** Eski sürüm. Yeni paket için Windows'ta `npm run build` veya CI.
+## Open
+1. **Shared-folder I/O still under the engine lock.** Commands such as `enter_log`, `leave_log` and `send_entry_request` write to the share while holding the lock. Moving this out needs a separate design.
+2. **Race window remains.** Lock and heartbeat are file-based; if two writers act in the same millisecond, the last write wins. C narrows this but does not close it.
+3. **Office name matching.** If the name Excel records differs from the OS user name, auto-detection will not match. A setting for the Excel name is a candidate fix.
+4. **Logoff and forced termination are not verified.** A lock is released only on tray quit or app exit; otherwise it goes stale after 22 s and can be reset by the other user.
+5. **Windows runtime not tested.** Registry autostart, Excel window detection and real Excel behaviour need a manual test on two PCs.
+6. **CI not run.** The release workflow has not been executed.
+7. **Test coverage.** The UI test uses a fake DOM. Tauri IPC and real Excel are not exercised.
+8. **Old binary.** `dist/LOG-Assistant.exe` is from an earlier version; it is not in the repository. Build a new one with `npm run build` or CI.
 
-## Tahmini emek (kaynak değil, tahmin)
-| İş | Solo | Claude Code | Codex |
+## Effort estimates (estimates, not sourced)
+| Task | Solo | Claude Code | Codex |
 |---|---|---|---|
-| Lock I/O'sunu motor kilidi dışına taşıma | 1–2 gün | 3–5 saat | 3–5 saat |
-| Ofis adı ayarı + test | 2 saat | 1 saat | 1 saat |
-| Windows el testi (Excel, iki PC) | 0,5 gün | 0,5 gün | 0,5 gün |
-| CI doğrulaması ve ilk sürüm | 2 saat | 1 saat | 1 saat |
+| Move shared-folder I/O out of the engine lock | 1–2 days | 3–5 h | 3–5 h |
+| Office-name setting + tests | 2 h | 1 h | 1 h |
+| Two-PC Windows manual test | 0.5 day | 0.5 day | 0.5 day |
+| First CI run and release | 2 h | 1 h | 1 h |
