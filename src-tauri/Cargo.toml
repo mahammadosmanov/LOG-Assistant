@@ -1,6 +1,6 @@
 [package]
 name = "log-assistant"
-version = "1.0.0"
+version = "1.0.1"
 description = "LOG Assistant - Ortak Excel Dosyası Koordinasyon Asistanı"
 authors = ["LOG Assistant"]
 edition = "2021"

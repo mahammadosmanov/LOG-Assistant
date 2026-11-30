@@ -1,9 +1,10 @@
 {
   "name": "log-assistant",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Zero-conflict Excel coordination & tray assistant for remote teams",
   "scripts": {
+    "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml && node scripts/test_ui.mjs",
