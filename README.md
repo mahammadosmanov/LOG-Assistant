@@ -45,7 +45,7 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PATH = "$HOME\.tauri\log-assistant.key"
 3. Installation starts only after two clicks. The package signature is verified against `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; unsigned or modified packages are rejected.
 4. The app restarts after installation.
 
-Updates work only with the NSIS installer. A portable, non-installed executable cannot update itself.
+Updates work with the installed builds (NSIS setup or MSI). A portable, non-installed executable cannot update itself.
 
 ## Releasing
 
