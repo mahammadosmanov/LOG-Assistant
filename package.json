@@ -4,8 +4,12 @@
   "private": true,
   "description": "Zero-conflict Excel coordination & tray assistant for remote teams",
   "scripts": {
-    "dev": "cargo tauri dev",
-    "build": "cargo tauri build",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml && node scripts/test_ui.mjs",
+    "test:ui": "node scripts/test_ui.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
   }
 }

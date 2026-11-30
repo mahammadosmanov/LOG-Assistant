@@ -143,8 +143,10 @@ pub fn parse_excel_lock_owner(bytes: &[u8]) -> Option<String> {
         let end = start + len_u16 * 2;
         if len_u16 > 0 && len_u16 <= 52 && end <= bytes.len() {
             let units: Vec<u16> = bytes[start..end]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             if let Ok(s) = String::from_utf16(&units) {
                 let cleaned = s.trim_matches('\0').trim().to_string();
@@ -156,7 +158,7 @@ pub fn parse_excel_lock_owner(bytes: &[u8]) -> Option<String> {
     }
 
     let ansi_len = bytes[0] as usize;
-    if ansi_len > 0 && ansi_len <= 52 && 1 + ansi_len <= bytes.len() {
+    if ansi_len > 0 && ansi_len <= 52 && ansi_len < bytes.len() {
         let slice = &bytes[1..1 + ansi_len];
         let s: String = slice
             .iter()
@@ -200,6 +202,24 @@ fn check_os_file_locked(_excel_path: &Path) -> bool {
     false
 }
 
+/// True when a window title belongs to this workbook. Excel titles look like
+/// "LOG.xlsx - Excel" or "LOG.xlsx [Read-Only] - Excel". Exact file name only, so
+/// "Blog.xlsx" does not match "LOG.xlsx".
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn window_title_matches_workbook(title: &str, filename: &str) -> bool {
+    let t = title.trim().to_lowercase();
+    let f = filename.trim().to_lowercase();
+    if f.is_empty() || !t.ends_with("excel") {
+        return false;
+    }
+    let head = t.trim_end_matches("excel").trim_end_matches(['-', ' ']).trim();
+    let base = match head.find(" [") {
+        Some(i) => head[..i].trim(),
+        None => head,
+    };
+    base == f
+}
+
 #[cfg(windows)]
 fn check_local_excel_window_open(excel_path: &Path) -> bool {
     use std::ffi::OsString;
@@ -210,11 +230,10 @@ fn check_local_excel_window_open(excel_path: &Path) -> bool {
         EnumWindows, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
     };
 
-    let Some(stem) = excel_path.file_stem().and_then(|s| s.to_str()) else {
+    let Some(filename) = excel_path.file_name().and_then(|s| s.to_str()) else {
         return false;
     };
-    let stem_lower = stem.to_lowercase();
-    if stem_lower.is_empty() {
+    if filename.trim().is_empty() {
         return false;
     }
 
@@ -235,10 +254,8 @@ fn check_local_excel_window_open(excel_path: &Path) -> bool {
         let mut buf = vec![0u16; (len as usize) + 1];
         let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
         if copied > 0 {
-            let title = OsString::from_wide(&buf[..copied as usize])
-                .to_string_lossy()
-                .to_lowercase();
-            if title.contains(&state.needle) && title.contains("excel") {
+            let title = OsString::from_wide(&buf[..copied as usize]).to_string_lossy().to_string();
+            if window_title_matches_workbook(&title, &state.needle) {
                 state.found = true;
                 return 0;
             }
@@ -247,7 +264,7 @@ fn check_local_excel_window_open(excel_path: &Path) -> bool {
     }
 
     let mut state = SearchState {
-        needle: stem_lower,
+        needle: filename.to_string(),
         found: false,
     };
     unsafe {

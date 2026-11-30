@@ -34,6 +34,8 @@ const state = {
   feedbackTimer: null,
   requestNoteDraft: "",
   lastStructureKey: "",
+  update: null,
+  updateConfirm: false,
 };
 
 const el = (id) => document.getElementById(id);
@@ -144,6 +146,20 @@ function renderBanners(snap) {
   const slot = el("bannerSlot");
   const blocks = [];
 
+  if (state.update) {
+    blocks.push(`
+      <div class="banner banner-update" role="status">
+        <div class="banner-head">
+          <div class="banner-title">Yeni sürüm hazır: v${escapeHtml(state.update.version)}</div>
+        </div>
+        <div class="banner-desc">Ayarlar &rsaquo; Uygulama güncellemesi bölümünden kurabilirsiniz.</div>
+        <div class="banner-actions">
+          <button class="btn btn-secondary btn-sm" data-action="open-settings">Ayarlara git</button>
+        </div>
+      </div>
+    `);
+  }
+
   if (snap.configured && !snap.folder_reachable) {
     blocks.push(`
       <div class="banner banner-urgent">
@@ -206,6 +222,71 @@ function renderBanners(snap) {
   }
 
   slot.innerHTML = blocks.join("");
+}
+
+function setUpdateStatus(message, tone = "") {
+  const box = el("updateStatus");
+  box.textContent = message;
+  box.className = `update-status ${tone}`.trim();
+  box.classList.toggle("hidden", !message);
+}
+
+function showUpdate(info) {
+  state.update = info;
+  state.updateConfirm = false;
+  const notes = el("updateNotes");
+  notes.textContent = info.notes || "";
+  notes.classList.toggle("hidden", !info.notes);
+  const btn = el("installUpdateBtn");
+  btn.textContent = "Güncelle ve yeniden başlat";
+  btn.disabled = false;
+  btn.classList.remove("hidden");
+  setUpdateStatus(`Yeni sürüm hazır: v${info.version} (mevcut v${info.current_version}).`, "ok");
+  if (state.snapshot) renderBanners(state.snapshot);
+}
+
+async function checkForUpdates() {
+  const btn = el("checkUpdateBtn");
+  btn.disabled = true;
+  setUpdateStatus("Güncellemeler denetleniyor…");
+  try {
+    const info = await invoke("check_update");
+    if (info) {
+      showUpdate(info);
+    } else {
+      state.update = null;
+      el("installUpdateBtn").classList.add("hidden");
+      el("updateNotes").classList.add("hidden");
+      setUpdateStatus("Uygulama güncel.", "ok");
+      if (state.snapshot) renderBanners(state.snapshot);
+    }
+  } catch (err) {
+    setUpdateStatus(String(err), "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Two clicks: the first arms the install, the second confirms it. Nothing installs
+// without an explicit click, and the signature is verified by the updater plugin.
+async function installUpdate() {
+  const btn = el("installUpdateBtn");
+  if (!state.updateConfirm) {
+    state.updateConfirm = true;
+    btn.textContent = "Onaylamak için tekrar tıklayın";
+    setUpdateStatus("Güncelleme indirilip imzası doğrulanacak; uygulama yeniden başlayacak.");
+    return;
+  }
+  btn.disabled = true;
+  setUpdateStatus("İndiriliyor ve doğrulanıyor…");
+  try {
+    await invoke("install_update");
+  } catch (err) {
+    btn.disabled = false;
+    state.updateConfirm = false;
+    btn.textContent = "Güncelle ve yeniden başlat";
+    setUpdateStatus(String(err), "error");
+  }
 }
 
 function renderHero(snap, cfg) {
@@ -855,8 +936,15 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  el("checkUpdateBtn").addEventListener("click", checkForUpdates);
+  el("installUpdateBtn").addEventListener("click", installUpdate);
 
   try {
+    invoke("get_app_version")
+      .then((v) => { el("appVersionText").textContent = `Sürüm ${v}`; })
+      .catch(() => { el("appVersionText").textContent = "Sürüm bilgisi alınamadı"; });
+    listen("update:available", (event) => showUpdate(event.payload)).catch(() => {});
+
     state.config = await invoke("get_config");
     applyTheme(state.config.theme);
 

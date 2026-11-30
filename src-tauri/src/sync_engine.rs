@@ -2,7 +2,10 @@ use crate::config::AppConfig;
 use crate::excel_probe::{probe_excel, ExcelProbeResult, LockDebouncer};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
+use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -11,6 +14,9 @@ pub const HEARTBEAT_STALE_MS: i64 = 22_000;
 pub const PRIORITY_HOLD_MS: i64 = 45_000;
 pub const SIGNAL_TTL_MS: i64 = 30 * 60 * 1000;
 pub const SIM_PEER_ID: &str = "sim-peer-zeynep";
+/// Activity log is pruned to ACTIVITY_KEEP lines once it grows past ACTIVITY_PRUNE_AT.
+pub const ACTIVITY_PRUNE_AT: usize = 500;
+pub const ACTIVITY_KEEP: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +168,8 @@ pub struct SyncEngine {
     pub last_excel_probe: ExcelProbeResult,
     pub simulation_active: bool,
     office_name: Option<String>,
+    /// key -> (last seen value, local time when that value was first seen).
+    observed: HashMap<String, (i64, i64)>,
 }
 
 impl Default for SyncEngine {
@@ -187,7 +195,23 @@ impl SyncEngine {
             last_excel_probe: ExcelProbeResult::default(),
             simulation_active: false,
             office_name,
+            observed: HashMap::new(),
         }
+    }
+
+    /// Local time (ms) since `value` last changed for `key`. Only our own clock is
+    /// used, so a peer whose clock is skewed cannot make a live peer look stale.
+    fn observe(&mut self, key: &str, value: i64, now_ms: i64) -> i64 {
+        let entry = self.observed.entry(key.to_string()).or_insert((value, now_ms));
+        if entry.0 != value {
+            *entry = (value, now_ms);
+        }
+        now_ms - entry.1
+    }
+
+    /// True while this user holds the LOG (or is leaving it).
+    pub fn is_in_log(&self) -> bool {
+        self.self_status != PresenceStatus::Idle
     }
 
     pub fn now_ms() -> i64 {
@@ -232,6 +256,17 @@ impl SyncEngine {
     }
 
     pub fn tick_at(&mut self, config: &AppConfig, now_ms: i64) -> DashboardSnapshot {
+        let probe = if config.is_configured() {
+            probe_excel(Path::new(config.excel_path.trim()))
+        } else {
+            ExcelProbeResult::default()
+        };
+        self.tick_with_probe(config, now_ms, probe)
+    }
+
+    /// One sync cycle with a probe taken earlier, so Excel/file-system probing
+    /// can run before the engine lock is taken.
+    pub fn tick_with_probe(&mut self, config: &AppConfig, now_ms: i64, probe: ExcelProbeResult) -> DashboardSnapshot {
         if !config.is_configured() {
             return self.unconfigured_snapshot(config, now_ms);
         }
@@ -269,8 +304,7 @@ impl SyncEngine {
             }
         };
 
-        // 1. Probe Excel file & debounce lock state
-        let probe = probe_excel(Path::new(config.excel_path.trim()));
+        // 1. Debounce lock state from the probe
         let stabilized_locked = self.debouncer.update(probe.raw_locked(), now_ms);
         self.last_excel_probe = probe.clone();
 
@@ -281,6 +315,15 @@ impl SyncEngine {
 
         // 3. Read current lock & handoff
         let mut lock = read_json::<LockRecord>(&Self::lock_path(&sync_dir));
+        // A lock file that exists but does not parse (e.g. a crash mid-write) is stale
+        // once its bytes have stayed unchanged for the stale threshold.
+        let corrupt_lock_stale = match lock {
+            None => match fs::read_to_string(Self::lock_path(&sync_dir)) {
+                Ok(raw) => self.observe("lock_raw", content_hash(&raw), now_ms) > HEARTBEAT_STALE_MS,
+                Err(_) => false,
+            },
+            Some(_) => false,
+        };
         let mut handoff = read_json::<PriorityHandoff>(&Self::handoff_path(&sync_dir));
         if let Some(ref h) = handoff {
             if now_ms >= h.expires_ms {
@@ -310,7 +353,13 @@ impl SyncEngine {
                 } else {
                     l.heartbeat_ms = now_ms;
                     l.holder_name = config.display_name.clone();
-                    let _ = write_json_atomic(&Self::lock_path(&sync_dir), l);
+                    // Never resurrect our lock if a peer took over or removed it meanwhile.
+                    if read_json::<LockRecord>(&Self::lock_path(&sync_dir))
+                        .map(|cur| cur.holder_id == config.user_id)
+                        .unwrap_or(false)
+                    {
+                        let _ = write_json_atomic(&Self::lock_path(&sync_dir), l);
+                    }
                 }
             }
             None => {
@@ -371,12 +420,12 @@ impl SyncEngine {
         let peer_signals = read_all_signals(&sync_dir, &config.user_id, now_ms);
 
         // 7. Re-evaluate lock staleness
-        let lock_holder_stale = lock
-            .as_ref()
-            .map(|l| {
-                l.holder_id != config.user_id && (now_ms - l.heartbeat_ms > HEARTBEAT_STALE_MS)
-            })
-            .unwrap_or(false);
+        let lock_holder_stale = match lock {
+            Some(ref l) if l.holder_id != config.user_id => {
+                self.observe(&format!("lock:{}", l.holder_id), l.heartbeat_ms, now_ms) > HEARTBEAT_STALE_MS
+            }
+            _ => false,
+        } || corrupt_lock_stale;
 
         // 8. Build incoming / outgoing request views
         let incoming_request = if self.self_status != PresenceStatus::Idle {
@@ -441,11 +490,15 @@ impl SyncEngine {
             None
         };
 
+        let colleague_online = colleague_presence
+            .as_ref()
+            .map(|p| self.observe(&format!("presence:{}", p.user_id), p.heartbeat_ms, now_ms) <= HEARTBEAT_STALE_MS)
+            .unwrap_or(false);
         let colleague_view = colleague_presence.map(|p| PeerView {
             user_id: p.user_id,
             display_name: p.display_name,
             status: p.status,
-            online: now_ms - p.heartbeat_ms <= HEARTBEAT_STALE_MS,
+            online: colleague_online,
             auto_detected: p.auto_detected,
             entered_at_ms: p.entered_at_ms,
             eta_until_ms: p.eta_until_ms,
@@ -519,13 +572,24 @@ impl SyncEngine {
     }
 
     pub fn force_release_stale_lock(&mut self, config: &AppConfig) -> Result<DashboardSnapshot, String> {
-        let now_ms = Self::now_ms();
+        self.force_release_stale_lock_at(config, Self::now_ms())
+    }
+
+    pub fn force_release_stale_lock_at(&mut self, config: &AppConfig, now_ms: i64) -> Result<DashboardSnapshot, String> {
         let sync_dir = Self::ensure_sync_dir(config)?;
         let lock_file = Self::lock_path(&sync_dir);
         let Some(lock) = read_json::<LockRecord>(&lock_file) else {
+            if let Ok(raw) = fs::read_to_string(&lock_file) {
+                if self.observe("lock_raw", content_hash(&raw), now_ms) > HEARTBEAT_STALE_MS {
+                    let _ = fs::remove_file(&lock_file);
+                    append_activity(&sync_dir, &config.display_name, "force_released", Some("Bozuk kilit dosyası temizlendi".to_string()), now_ms);
+                }
+            }
             return Ok(self.tick_at(config, now_ms));
         };
-        if lock.holder_id != config.user_id && now_ms - lock.heartbeat_ms <= HEARTBEAT_STALE_MS {
+        if lock.holder_id != config.user_id
+            && self.observe(&format!("lock:{}", lock.holder_id), lock.heartbeat_ms, now_ms) <= HEARTBEAT_STALE_MS
+        {
             return Err(format!(
                 "{} hâlâ çevrimiçi; kilidi yalnızca çevrimdışı kaldığında sıfırlayabilirsiniz.",
                 lock.holder_name
@@ -789,19 +853,8 @@ impl SyncEngine {
         if self.self_status != PresenceStatus::Idle {
             let _ = self.release_lock_internal(&sync_dir, config, now_ms, "exited", Some("Uygulama kapatıldı".to_string()));
         }
-        let offline_presence = UserPresence {
-            user_id: config.user_id.clone(),
-            display_name: config.display_name.clone(),
-            office_name: self.office_name.clone(),
-            status: PresenceStatus::Idle,
-            auto_detected: false,
-            entered_at_ms: None,
-            eta_until_ms: None,
-            eta_note: None,
-            heartbeat_ms: now_ms - HEARTBEAT_STALE_MS - 5000,
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-        };
-        let _ = write_json_atomic(&Self::presence_path(&sync_dir, &config.user_id), &offline_presence);
+        // Remove our presence so peers see us as gone right away.
+        let _ = fs::remove_file(Self::presence_path(&sync_dir, &config.user_id));
     }
 
     fn acquire_lock_internal(
@@ -913,14 +966,11 @@ impl SyncEngine {
             return true;
         }
         if let Some(ref owner) = probe.lock_owner_name {
-            let o = owner.to_lowercase();
-            let d = config.display_name.to_lowercase();
-            if !d.is_empty() && (o.contains(&d) || d.contains(&o)) {
+            if name_matches(owner, &config.display_name) {
                 return true;
             }
             if let Some(ref office) = self.office_name {
-                let off = office.to_lowercase();
-                if !off.is_empty() && (o.contains(&off) || off.contains(&o)) {
+                if name_matches(owner, office) {
                     return true;
                 }
             }
@@ -1019,6 +1069,32 @@ fn compute_tray_status(
     }
 }
 
+fn content_hash(raw: &str) -> i64 {
+    let mut hasher = DefaultHasher::new();
+    raw.hash(&mut hasher);
+    hasher.finish() as i64
+}
+
+/// True when an owner/display name refers to this person. Whole words only, so
+/// "Emre" does not match "Emrehan". An exact match always counts; a name shorter
+/// than three characters only matches exactly.
+fn name_matches(owner: &str, name: &str) -> bool {
+    let o = owner.trim().to_lowercase();
+    let n = name.trim().to_lowercase();
+    if o.is_empty() || n.is_empty() {
+        return false;
+    }
+    if o == n {
+        return true;
+    }
+    if n.chars().count() < 3 {
+        return false;
+    }
+    let o_words: Vec<&str> = o.split_whitespace().collect();
+    let n_words: Vec<&str> = n.split_whitespace().collect();
+    !n_words.is_empty() && o_words.windows(n_words.len()).any(|w| w == n_words.as_slice())
+}
+
 fn sanitize_id(id: &str) -> String {
     id.chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
@@ -1028,20 +1104,34 @@ fn sanitize_id(id: &str) -> String {
 fn acquire_lock_file(path: &Path, record: &LockRecord) -> Result<(), String> {
     let json = serde_json::to_string_pretty(record)
         .map_err(|e| format!("Kilit verisi oluşturulamadı: {e}"))?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                "LOG az önce başka biri tarafından kilitlendi.".to_string()
-            } else {
-                format!("Kilit dosyası oluşturulamadı: {e}")
-            }
-        })?;
-    file.write_all(json.as_bytes())
-        .map_err(|e| format!("Kilit dosyasına yazılamadı: {e}"))?;
-    Ok(())
+    // Write the full record to a temp file, then publish it with hard_link: the lock
+    // appears complete or not at all, and hard_link fails if the lock already exists.
+    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), Uuid::new_v4().simple()));
+    fs::write(&tmp, &json).map_err(|e| format!("Kilit dosyası oluşturulamadı: {e}"))?;
+    let linked = fs::hard_link(&tmp, path);
+    let _ = fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err("LOG az önce başka biri tarafından kilitlendi.".to_string())
+        }
+        // Some network shares do not support hard links: fall back to exclusive create.
+        Err(_) => {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        "LOG az önce başka biri tarafından kilitlendi.".to_string()
+                    } else {
+                        format!("Kilit dosyası oluşturulamadı: {e}")
+                    }
+                })?;
+            file.write_all(json.as_bytes())
+                .map_err(|e| format!("Kilit dosyasına yazılamadı: {e}"))
+        }
+    }
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -1120,17 +1210,28 @@ fn append_activity(
         kind: kind.to_string(),
         detail,
     };
-    let mut events = read_activity_feed(sync_dir, 39);
-    events.insert(0, event);
-    let lines: Vec<String> = events
-        .into_iter()
-        .rev()
-        .filter_map(|e| serde_json::to_string(&e).ok())
-        .collect();
-    let payload = lines.join("\n") + "\n";
+    let Ok(line) = serde_json::to_string(&event) else {
+        return;
+    };
+    // Append only, so a concurrent writer's line is not overwritten by ours.
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{line}");
+    }
+    prune_activity(&path);
+}
+
+fn prune_activity(path: &Path) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= ACTIVITY_PRUNE_AT {
+        return;
+    }
+    let kept = lines[lines.len() - ACTIVITY_KEEP..].join("\n") + "\n";
     let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), Uuid::new_v4().simple()));
-    if fs::write(&tmp, payload).is_ok() {
-        let _ = fs::rename(&tmp, &path);
+    if fs::write(&tmp, kept).is_ok() && fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
     }
 }
 
@@ -1353,14 +1454,13 @@ mod tests {
         let err = eng_b.force_release_stale_lock(&cfg_b).unwrap_err();
         assert!(err.contains("çevrimiçi"));
 
-        // Backdate lock heartbeat beyond HEARTBEAT_STALE_MS
-        let sync_dir = cfg_a.resolve_sync_dir().unwrap();
-        let lock_path = SyncEngine::lock_path(&sync_dir);
-        let mut lock = read_json::<LockRecord>(&lock_path).unwrap();
-        lock.heartbeat_ms = SyncEngine::now_ms() - HEARTBEAT_STALE_MS - 5_000;
-        write_json_atomic(&lock_path, &lock).unwrap();
-
-        let snap_b = eng_b.force_release_stale_lock(&cfg_b).unwrap();
+        // Peer observes the holder's heartbeat, then the heartbeat stays unchanged
+        // for longer than HEARTBEAT_STALE_MS on our own clock.
+        let t0 = SyncEngine::now_ms();
+        eng_b.tick_at(&cfg_b, t0);
+        let snap_b = eng_b
+            .force_release_stale_lock_at(&cfg_b, t0 + HEARTBEAT_STALE_MS + 5_000)
+            .unwrap();
         assert!(snap_b.lock_holder_id.is_none());
         assert_eq!(snap_b.tray_status, TrayStatus::Available);
         assert!(snap_b.activity_feed.iter().any(|e| e.kind == "force_released"));
@@ -1417,6 +1517,131 @@ mod tests {
         assert_eq!(snap_a_later.self_user.status, PresenceStatus::InLog);
         assert!(snap_a_later.self_user.eta_until_ms.is_none());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    fn setup() -> (PathBuf, AppConfig, AppConfig) {
+        let dir = std::env::temp_dir().join(format!("log_audit_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let xlsx = dir.join("LOG.xlsx");
+        fs::write(&xlsx, b"excel-bytes").unwrap();
+        let mk = |id: &str, name: &str| AppConfig {
+            user_id: id.to_string(),
+            display_name: name.to_string(),
+            excel_path: xlsx.to_string_lossy().to_string(),
+            auto_detect_excel: false,
+            ..Default::default()
+        };
+        (dir.clone(), mk("user-a", "Emre"), mk("user-b", "Ahmet"))
+    }
+
+    #[test]
+    fn skewed_clock_holder_is_not_reported_stale_while_alive() {
+        let (dir, cfg_a, cfg_b) = setup();
+        let mut eng_a = SyncEngine::new();
+        let mut eng_b = SyncEngine::new();
+        eng_a.enter_log(&cfg_a).unwrap();
+        let real = SyncEngine::now_ms();
+        // Holder's clock is 60 s behind ours; it is alive and ticking every second.
+        for k in 0..40i64 {
+            let _ = eng_a.tick_at(&cfg_a, real - 60_000 + k * 1000);
+            let snap = eng_b.tick_at(&cfg_b, real + k * 1000);
+            assert!(!snap.lock_holder_stale, "live holder marked stale at k={k}");
+            assert!(snap.colleague.as_ref().unwrap().online, "live colleague offline at k={k}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_lock_is_detected_by_unchanged_heartbeat_not_clock_difference() {
+        let (dir, cfg_a, cfg_b) = setup();
+        let mut eng_a = SyncEngine::new();
+        let mut eng_b = SyncEngine::new();
+        eng_a.enter_log(&cfg_a).unwrap();
+        let t0 = SyncEngine::now_ms();
+        eng_b.tick_at(&cfg_b, t0);
+        assert!(eng_b.force_release_stale_lock_at(&cfg_b, t0 + 10_000).is_err());
+        let snap = eng_b.force_release_stale_lock_at(&cfg_b, t0 + 23_000).unwrap();
+        assert!(snap.lock_holder_id.is_none());
+        assert!(snap.activity_feed.iter().any(|e| e.kind == "force_released"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_lock_file_is_removed_only_after_it_stays_unchanged() {
+        let (dir, cfg_a, cfg_b) = setup();
+        let sync_dir = cfg_a.resolve_sync_dir().unwrap();
+        fs::create_dir_all(&sync_dir).unwrap();
+        let lock_path = SyncEngine::lock_path(&sync_dir);
+        fs::write(&lock_path, "{ trunca").unwrap();
+        let mut eng_b = SyncEngine::new();
+        let t0 = SyncEngine::now_ms();
+
+        let snap = eng_b.tick_at(&cfg_b, t0);
+        assert!(!snap.lock_holder_stale);
+        eng_b.force_release_stale_lock_at(&cfg_b, t0 + 10_000).unwrap();
+        assert!(lock_path.exists(), "removed too early");
+
+        let snap = eng_b.tick_at(&cfg_b, t0 + 23_000);
+        assert!(snap.lock_holder_stale);
+        eng_b.force_release_stale_lock_at(&cfg_b, t0 + 23_000).unwrap();
+        assert!(!lock_path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shutdown_removes_presence_so_peer_sees_no_colleague() {
+        let (dir, cfg_a, cfg_b) = setup();
+        let mut eng_a = SyncEngine::new();
+        let mut eng_b = SyncEngine::new();
+        eng_a.enter_log(&cfg_a).unwrap();
+        eng_a.tick(&cfg_a);
+        assert!(eng_b.tick(&cfg_b).colleague.is_some());
+        eng_a.shutdown_cleanup(&cfg_a);
+        assert!(eng_b.tick(&cfg_b).colleague.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn name_match_uses_whole_words() {
+        assert!(name_matches("Emre Yılmaz", "Emre"));
+        assert!(name_matches("EMRE", "emre"));
+        assert!(!name_matches("Emrehan", "Emre"));
+        assert!(!name_matches("Sumru Ali", "Su"));
+        assert!(name_matches("Su", "Su"));
+        assert!(!name_matches("", "Emre"));
+        assert!(!name_matches("Emre", ""));
+    }
+
+    #[test]
+    fn excel_window_title_must_match_workbook_name() {
+        use crate::excel_probe::window_title_matches_workbook as m;
+        assert!(m("LOG.xlsx - Excel", "LOG.xlsx"));
+        assert!(m("LOG.xlsx [Read-Only] - Excel", "LOG.xlsx"));
+        assert!(m("LOG.xlsx [Compatibility Mode] - Excel", "LOG.xlsx"));
+        assert!(!m("Blog.xlsx - Excel", "LOG.xlsx"));
+        assert!(!m("Catalog - Excel", "LOG.xlsx"));
+        assert!(!m("LOG.xlsx - Notepad", "LOG.xlsx"));
+        assert!(!m("Excel", "LOG.xlsx"));
+    }
+
+    #[test]
+    fn activity_log_stays_bounded_and_newest_first() {
+        let dir = std::env::temp_dir().join(format!("log_act_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..600i64 {
+            append_activity(&dir, "Emre", "entered", None, i);
+        }
+        let text = fs::read_to_string(SyncEngine::activity_path(&dir)).unwrap();
+        assert!(text.lines().count() <= ACTIVITY_PRUNE_AT);
+        let feed = read_activity_feed(&dir, 15);
+        assert_eq!(feed.len(), 15);
+        assert_eq!(feed[0].timestamp_ms, 599);
         let _ = fs::remove_dir_all(&dir);
     }
 }

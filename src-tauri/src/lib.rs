@@ -4,10 +4,11 @@ mod sync_engine;
 mod tray_icons;
 
 use crate::config::AppConfig;
+use crate::excel_probe::probe_excel;
 use crate::sync_engine::{DashboardSnapshot, SignalKind, SyncEngine, TrayStatus};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
@@ -16,6 +17,83 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
+
+/// Interval between background update checks.
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub current_version: String,
+    pub notes: Option<String>,
+    pub date: Option<String>,
+}
+
+/// Asks the configured endpoint for a newer, signed release. The updater plugin
+/// rejects any package whose signature does not match the embedded public key.
+async fn fetch_update(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Güncelleyici hazır değil: {e}"))?;
+    let found = updater
+        .check()
+        .await
+        .map_err(|e| format!("Güncelleme denetlenemedi: {e}"))?;
+    Ok(found.map(|u| UpdateInfo {
+        version: u.version.clone(),
+        current_version: u.current_version.clone(),
+        notes: u.body.clone(),
+        date: u.date.map(|d| d.to_string()),
+    }))
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    fetch_update(&app).await
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Downloads, verifies and installs the update. Only runs when the user clicks
+/// the button, and never while they are inside LOG.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let in_log = { state.engine.lock().unwrap().is_in_log() };
+    if in_log {
+        return Err("Güncellemeden önce LOG'dan çıkın.".to_string());
+    }
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Güncelleyici hazır değil: {e}"))?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| format!("Güncelleme denetlenemedi: {e}"))?
+        .ok_or_else(|| "Yeni sürüm yok.".to_string())?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Güncelleme kurulamadı: {e}"))?;
+    app.restart();
+}
+
+/// Checks shortly after start and then every UPDATE_CHECK_INTERVAL. Found updates are
+/// announced to the UI; nothing is installed without the user's click.
+fn start_update_checks(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        loop {
+            if let Ok(Some(info)) = tauri::async_runtime::block_on(fetch_update(&app)) {
+                let _ = app.emit("update:available", info);
+            }
+            std::thread::sleep(UPDATE_CHECK_INTERVAL);
+        }
+    });
+}
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -419,9 +497,11 @@ fn hide_main_window(app: AppHandle) {
 
 fn refresh_and_emit(app: &AppHandle, state: &AppState) -> DashboardSnapshot {
     let cfg = state.config.lock().unwrap().clone();
+    // Probe the file system before taking the engine lock so slow shares do not freeze commands.
+    let probe = probe_excel(Path::new(cfg.excel_path.trim()));
     let snap = {
         let mut eng = state.engine.lock().unwrap();
-        eng.tick(&cfg)
+        eng.tick_with_probe(&cfg, SyncEngine::now_ms(), probe)
     };
     sync_ui_effects(app, state, &snap, &cfg);
     snap
@@ -782,9 +862,10 @@ fn start_background_loop(app: AppHandle, notify_rx: mpsc::Receiver<()>) {
 
             {
                 let state = app.state::<AppState>();
+                let probe = probe_excel(Path::new(cfg.excel_path.trim()));
                 let snap = {
                     let mut eng = state.engine.lock().unwrap();
-                    eng.tick(&cfg)
+                    eng.tick_with_probe(&cfg, SyncEngine::now_ms(), probe)
                 };
                 sync_ui_effects(&app, &state, &snap, &cfg);
             }
@@ -856,6 +937,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             // Build Tray Menu
             let open_item = MenuItem::with_id(app, "open", "LOG Assistant'ı Göster", true, None::<&str>)?;
@@ -978,6 +1060,7 @@ pub fn run() {
             }
 
             start_background_loop(app.handle().clone(), notify_rx);
+            start_update_checks(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1002,10 +1085,21 @@ pub fn run() {
             get_autostart_enabled,
             set_autostart_enabled,
             report_ui_status,
-            hide_main_window
+            hide_main_window,
+            check_update,
+            install_update,
+            get_app_version
         ])
-        .run(tauri::generate_context!())
-        .expect("LOG Assistant başlatılırken hata oluştu");
+        .build(tauri::generate_context!())
+        .expect("LOG Assistant başlatılırken hata oluştu")
+        .run(|app_handle, event| {
+            // Release our lock and presence on every exit path (quit, logoff, Cmd+Q).
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<AppState>();
+                let cfg = state.config.lock().unwrap().clone();
+                state.engine.lock().unwrap().shutdown_cleanup(&cfg);
+            }
+        });
 }
 
 #[cfg(test)]

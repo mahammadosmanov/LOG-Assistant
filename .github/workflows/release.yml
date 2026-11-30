@@ -1,0 +1,47 @@
+name: Release
+
+# Runs only for version tags (v*) or a manual start. Builds a signed Windows
+# installer and creates a DRAFT release. Publish the draft after checking it:
+# the updater only reads the latest published release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm install
+
+      - name: Run tests
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          node scripts/test_ui.mjs
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "LOG Assistant ${{ github.ref_name }}"
+          releaseBody: "Sürüm notlarını ekleyip yayınlayın."
+          releaseDraft: true
+          includeUpdaterJson: true
