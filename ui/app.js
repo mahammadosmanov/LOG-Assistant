@@ -399,19 +399,23 @@ function renderHero(snap, cfg) {
       `;
     }
 
-    const staleBtn = snap.lock_holder_stale
-      ? `<button class="btn btn-danger btn-sm btn-block" data-action="force-release">Bağlantı Koptu · Kilidi Sıfırla</button>`
+    // A stale lock belongs to someone who is offline: entering is not possible until it is reset.
+    const stale = Boolean(snap.lock_holder_stale);
+    const staleBtn = stale
+      ? `<button class="btn btn-danger btn-block" data-action="force-release">Kilidi Sıfırla</button>`
+      : "";
+    const staleHint = stale
+      ? `<div class="hero-sub">${escapeHtml(holder)} çevrimdışı görünüyor. Kilidi yalnızca bağlantının koptuğundan emin olduğunuzda sıfırlayın.</div>`
       : "";
 
     card.innerHTML = `
       <div class="hero-top">
-        <span class="status-badge badge-amber"><span class="dot"></span> ${escapeHtml(holder)} LOG'da</span>
-        ${snap.lock_holder_stale ? `<span class="status-badge badge-rose">Çevrimdışı</span>` : ""}
+        <span class="status-badge ${stale ? "badge-rose" : "badge-amber"}"><span class="dot"></span> ${stale ? "Bağlantı koptu" : `${escapeHtml(holder)} LOG'da`}</span>
       </div>
       <div class="hero-timer" id="liveTimer">${formatDurationHMS(elapsed)}</div>
       <div class="hero-sub" id="heroSub">${since}'den beri LOG'da (${formatDurationShort(elapsed)})</div>
-      ${etaSection}
-      ${actionArea}
+      ${stale ? staleHint : etaSection}
+      ${stale ? "" : actionArea}
       ${staleBtn}
     `;
     return;

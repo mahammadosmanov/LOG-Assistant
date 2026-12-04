@@ -528,8 +528,8 @@ html[data-theme="light"] .banner-note {
 }
 
 .btn-amber {
-  background: linear-gradient(135deg, #b45309, #92400e);
-  color: #ffffff;
+  background: #f59e0b;
+  color: #1c1205;
 }
 
 .btn-amber:hover {
